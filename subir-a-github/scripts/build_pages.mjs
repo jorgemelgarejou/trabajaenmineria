@@ -206,6 +206,84 @@ const regionUrl = (r) => `/empleos/${slugify(r)}`;
 const hasRegionPage = new Set(regionPages.map(([r]) => r));
 const hasCargoPage = new Set(cargoPages.map(([c]) => c.slug));
 
+// ---------- Empresas (se detectan por nombre en la empresa, el título o la descripción) ----------
+// Páginas /trabajar-en/<slug> para quienes buscan "<empresa> trabaja con nosotros" o "<empresa> empleos".
+// Texto general y prudente; las páginas aclaran que el sitio NO es el portal oficial de la empresa.
+const EMPRESAS = [
+  { slug: "codelco", name: "Codelco", re: /codelco|chuquicamata|radomiro tomic|ministro hales|gabriela mistral|el teniente|division andina|division salvador/,
+    oficial: "https://www.codelco.com",
+    intro: "Codelco es la cuprífera estatal de Chile. Sus divisiones están en Antofagasta (Chuquicamata, Radomiro Tomic, Ministro Hales y Gabriela Mistral), Atacama (Salvador), Valparaíso (Andina) y O'Higgins (El Teniente). Muchas de las vacantes en sus faenas son de empresas contratistas de mantención, construcción y servicios." },
+  { slug: "bhp", name: "BHP", re: /\bbhp\b|escondida|spence/,
+    oficial: "https://careers.bhp.com",
+    intro: "BHP opera en Chile Minera Escondida y Spence, en la región de Antofagasta. Además de sus cargos propios, en sus faenas trabajan muchas empresas contratistas de mantención, transporte, alimentación y servicios." },
+  { slug: "teck", name: "Teck", re: /\bteck\b|quebrada blanca|carmen de andacollo/,
+    oficial: "https://jobs.teck.com",
+    intro: "Las faenas de Teck en Chile son Quebrada Blanca, en el altiplano de la región de Tarapacá, y Carmen de Andacollo, en la región de Coquimbo. Buscan operadores, mantenedores, eléctricos y profesionales, y sus contratistas suman muchas vacantes más." },
+  { slug: "antofagasta-minerals", name: "Antofagasta Minerals", re: /antofagasta minerals|\bamsa\b|los pelambres|centinela|antucoya|zaldivar/,
+    oficial: "https://www.aminerals.cl",
+    intro: "Antofagasta Minerals opera Los Pelambres en la región de Coquimbo, y Centinela, Antucoya y Zaldívar en la región de Antofagasta. Publica cargos propios y en sus faenas trabajan numerosas empresas contratistas." },
+  { slug: "anglo-american", name: "Anglo American", re: /anglo american|los bronces|el soldado|chagres/,
+    oficial: "https://chile.angloamerican.com",
+    intro: "Anglo American opera en Chile Los Bronces, en la región Metropolitana, y El Soldado, en la región de Valparaíso, además de la fundición Chagres. También es socia de Collahuasi." },
+  { slug: "collahuasi", name: "Collahuasi", re: /collahuasi/, oficial: "",
+    intro: "Collahuasi es una de las mayores minas de cobre de Chile, en el altiplano de la región de Tarapacá. Gran parte de su personal y de sus contratistas vive en Iquique y Alto Hospicio y trabaja por turnos." },
+  { slug: "sqm", name: "SQM", re: /\bsqm\b/, oficial: "https://www.trabajaensqm.com",
+    intro: "SQM produce litio, yodo y nitratos en las regiones de Antofagasta y Tarapacá, con operaciones en el Salar de Atacama, María Elena y Nueva Victoria." },
+  { slug: "komatsu", name: "Komatsu", re: /komatsu/, oficial: "",
+    intro: "Komatsu fabrica y mantiene equipos mineros como camiones, palas y cargadores. En Chile busca sobre todo mecánicos, eléctricos y técnicos de mantención para faenas del norte." },
+  { slug: "finning", name: "Finning", re: /finning/, oficial: "https://empleos.finning.com",
+    intro: "Finning es el distribuidor de Caterpillar en Chile: vende, arrienda y mantiene equipos mineros. Busca principalmente mecánicos, técnicos y personal de servicio para faenas." },
+  { slug: "kinross", name: "Kinross", re: /kinross|la coipa/, oficial: "",
+    intro: "Kinross es una minera de oro con operaciones en la región de Atacama. Sus ofertas incluyen cargos de operación, mantención y profesionales." },
+];
+const byEmpresa = new Map();
+for (const j of jobs) {
+  const t = norm(`${j.company || ""} ${j.title} ${j.description || ""}`);
+  for (const e of EMPRESAS) if (e.re.test(t)) (byEmpresa.get(e.slug) || byEmpresa.set(e.slug, []).get(e.slug)).push(j);
+}
+const empresaPages = EMPRESAS.map((e) => [e, byEmpresa.get(e.slug) || []]).filter(([, l]) => l.length >= MIN_JOBS_PAGE).sort((a, b) => b[1].length - a[1].length);
+const empresaUrl = (e) => `/trabajar-en/${e.slug}`;
+
+// ---------- Resumen con datos del día (texto propio y único por página) ----------
+const TURNOS_RE = [["7x7", /\b7\s?x\s?7\b/i], ["14x14", /\b14\s?x\s?14\b/i], ["5x2", /\b5\s?x\s?2\b/i], ["4x3", /\b4\s?x\s?3\b/i], ["4x4", /turno[^.]{0,15}\b4\s?x\s?4\b/i], ["10x10", /\b10\s?x\s?10\b/i], ["8x6", /\b8\s?x\s?6\b/i]];
+const top = (list, key, k = 5) => [...list.reduce((m, j) => { const v = key(j); if (v) m.set(v, (m.get(v) || 0) + 1); return m; }, new Map())].sort((a, b) => b[1] - a[1]).slice(0, k);
+const listaTexto = (rows) => rows.map(([k, v]) => `${k} (${n(v)})`).join(", ").replace(/, ([^,]*)$/, " y $1");
+function datos(list) {
+  const txt = (j) => `${j._title} ${clean(j.description)}`;
+  return {
+    total: list.length,
+    semana: list.filter((j) => updated - j._date <= 7 * 864e5).length,
+    ciudades: top(list, (j) => { const c = (j.location || "").split(",")[0].trim(); return REGIONES[c] || /^(chile|regi[oó]n)/i.test(c) ? "" : c; }),
+    regiones: top(list, (j) => j.region || ""),
+    cargos: top(list, (j) => (j._cargo ? j._cargo.plural : "")),
+    empresas: top(list, (j) => (j.company && !/confidencial|reservad/i.test(j.company) ? j.company.trim() : ""), 5).filter(([, v]) => v >= 2),
+    turnos: TURNOS_RE.map(([k, re]) => [k, list.filter((j) => re.test(txt(j))).length]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 4),
+  };
+}
+function resumenHtml(d, { sinRegiones = false, sinCargos = false } = {}) {
+  const filas = [
+    [`Ofertas publicadas`, `${n(d.total)} (${n(d.semana)} nuevas en los últimos 7 días)`],
+    ...(d.ciudades.length ? [["Lugares con más ofertas", listaTexto(d.ciudades.slice(0, 4))]] : []),
+    ...(!sinRegiones && d.regiones.length ? [["Regiones con más ofertas", listaTexto(d.regiones.slice(0, 4))]] : []),
+    ...(!sinCargos && d.cargos.length ? [["Cargos más buscados", listaTexto(d.cargos.slice(0, 4))]] : []),
+    ...(d.turnos.length ? [["Turnos más mencionados", listaTexto(d.turnos)]] : []),
+    ...(d.empresas.length ? [["Empresas que más publican", listaTexto(d.empresas.slice(0, 4))]] : []),
+  ];
+  return `
+        <section class="resumen" aria-label="Resumen del día">
+          <h2>Resumen de hoy</h2>
+          <dl class="faq">${filas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+          <p class="perfil-note">Datos calculados con las ofertas publicadas hoy (${fecha(updated)}). Se actualizan cada 2 horas.</p>
+        </section>`;
+}
+const COMO_POSTULAR = ["¿Cómo postulo a estas ofertas?", "Abre la oferta y usa el botón Postular: te lleva a la publicación original de la empresa o del portal donde se publicó. Trabaja en Minería es gratis, no pide registro y nunca cobra a los postulantes. Desconfía de quien te pida dinero por un puesto o un curso obligatorio."];
+const faqHtml = (faq) => faq.length ? `
+        <section class="faq-box" aria-label="Preguntas frecuentes">
+          <h2>Preguntas frecuentes</h2>
+          <dl class="faq">${faq.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join("")}</dl>
+        </section>` : "";
+const faqLd = (faq) => ({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) });
+
 // ---------- Plantilla común ----------
 const ICON = {
   company: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M8 8h3M8 12h3M8 16h3M3 21h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -335,7 +413,11 @@ const sideCards = (extra = "") => `
         <div class="card">
           <h3>Empleos por cargo</h3>
           <ul class="links">${cargoPages.map(([c, l]) => `<li><a href="/empleos/${c.slug}">${esc(c.plural)} <small>${l.length}</small></a></li>`).join("")}</ul>
-        </div>
+        </div>${empresaPages.length ? `
+        <div class="card">
+          <h3>Empleos por empresa</h3>
+          <ul class="links">${empresaPages.map(([e, l]) => `<li><a href="${empresaUrl(e)}">Trabajar en ${esc(e.name)} <small>${l.length}</small></a></li>`).join("")}</ul>
+        </div>` : ""}
       </aside>`;
 
 const mirrow = `
@@ -471,7 +553,7 @@ for (const j of jobs) {
 }
 
 // 2) Páginas de región y de cargo
-function listPage({ urlPath, h1, lead, intro, list, trail, title, description, extraLinks = "", extraBlock = "" }) {
+function listPage({ urlPath, h1, lead, intro, list, trail, title, description, extraLinks = "", extraBlock = "", resumen = "", faq = [], afterIntro = "" }) {
   const shown = list.slice(0, 120);
   const body = `
   <section class="cv-hero seo-hero">
@@ -487,12 +569,12 @@ function listPage({ urlPath, h1, lead, intro, list, trail, title, description, e
     <main class="layout" id="contenido">
       <section>
         <div class="seo-intro">
-          <p>${esc(intro)}</p>${extraLinks}
-        </div>${extraBlock ? `<div class="job-tips">${extraBlock}</div>` : ""}
+          <p>${esc(intro)}</p>${afterIntro}${extraLinks}
+        </div>${resumen}${extraBlock ? `<div class="job-tips">${extraBlock}</div>` : ""}
         <div class="toolbar"><div><h2>${list.length} ofertas</h2><span class="updated">Las más recientes primero. Se actualizan cada 2 horas.</span></div></div>
         <ol class="jobs">${shown.map(jobCard).join("")}
         </ol>
-        ${list.length > shown.length ? `<a class="more" href="/#ofertas">Ver las ${list.length} ofertas en el buscador</a>` : ""}
+        ${list.length > shown.length ? `<a class="more" href="/#ofertas">Ver las ${list.length} ofertas en el buscador</a>` : ""}${faqHtml(faq)}
         <div class="ad-slot ad-wide" data-slot="pie"><span class="ad-label">Publicidad</span><div class="ad-box" data-size="728 × 90"></div></div>
       </section>${sideCards()}
     </main>
@@ -500,7 +582,7 @@ function listPage({ urlPath, h1, lead, intro, list, trail, title, description, e
   const ld = [crumbsLd(trail), {
     "@context": "https://schema.org", "@type": "ItemList", name: title,
     itemListElement: shown.slice(0, 30).map((j, i) => ({ "@type": "ListItem", position: i + 1, url: BASE + j.page, name: j._title })),
-  }];
+  }, ...(faq.length ? [faqLd(faq)] : [])];
   return page({ urlPath, title, description, body, ld });
 }
 
@@ -508,7 +590,16 @@ for (const [region, list] of regionPages) {
   const urlPath = regionUrl(region);
   const cargosHere = CARGOS.map((c) => [c, list.filter((j) => j._cargo === c).length]).filter(([, n]) => n > 0);
   const extra = cargosHere.length ? `<p class="links-inline">${cargosHere.map(([c, n]) => hasCargoPage.has(c.slug) ? `<a href="/empleos/${c.slug}">${esc(c.plural)} (${n})</a>` : "").join("")}</p>` : "";
+  const d = datos(list);
+  const faq = [
+    [`¿Cuántas ofertas de trabajo en minería hay en ${region}?`, `Hoy hay ${n(d.total)} ofertas de empleo minero publicadas en la región de ${region}, ${n(d.semana)} de ellas de los últimos 7 días. La lista se actualiza cada 2 horas con ofertas de portales de empleo, mineras y contratistas.`],
+    ...(d.cargos.length ? [[`¿Qué cargos se buscan más en ${region}?`, `Los cargos con más ofertas en la región son ${listaTexto(d.cargos.slice(0, 4))}.`]] : []),
+    ...(d.ciudades.length > 1 ? [[`¿En qué ciudades o faenas de ${region} hay más trabajo en minería?`, `Los lugares con más ofertas hoy son ${listaTexto(d.ciudades.slice(0, 4))}.`]] : []),
+    ...(d.turnos.length ? [[`¿Qué turnos se usan en las faenas de ${region}?`, `Entre las ofertas que indican el turno, los más mencionados son ${listaTexto(d.turnos)}. Cada oferta detalla su sistema de turnos.`]] : []),
+    COMO_POSTULAR,
+  ];
   write(`empleos/${slugify(region)}.html`, listPage({
+    resumen: resumenHtml(d, { sinRegiones: true }), faq,
     urlPath, list,
     title: `Trabajo en minería en ${region}: ${list.length} ofertas | Trabaja en Minería`,
     description: `${list.length} ofertas de trabajo en minería en la región de ${region}, actualizadas cada 2 horas: operadores, mantenedores, eléctricos, conductores y más. Postula directo y sin registro.`,
@@ -523,7 +614,17 @@ for (const [region, list] of regionPages) {
 for (const [c, list] of cargoPages) {
   const regionsHere = regionPages.map(([r]) => [r, list.filter((j) => j.region === r).length]).filter(([, n]) => n > 0);
   const extra = regionsHere.length ? `<p class="links-inline">${regionsHere.map(([r, n]) => `<a href="${regionUrl(r)}">${esc(r)} (${n})</a>`).join("")}</p>` : "";
+  const d = datos(list);
+  const pide = PERFILES[c.slug] ? PERFILES[c.slug].pide.join(" ") : "";
+  const faq = [
+    [`¿Cuántas ofertas de ${c.name.toLowerCase()} en minería hay hoy?`, `Hoy hay ${n(d.total)} ofertas para ${c.plural.toLowerCase()} en la minería de Chile, ${n(d.semana)} de ellas de los últimos 7 días. La lista se actualiza cada 2 horas.`],
+    ...(d.regiones.length ? [[`¿En qué regiones hay más trabajo de ${c.name.toLowerCase()} en minería?`, `Las regiones con más ofertas son ${listaTexto(d.regiones.slice(0, 4))}.`]] : []),
+    ...(pide ? [[`¿Qué piden para trabajar como ${c.name.toLowerCase()} en minería?`, `${pide} Es una referencia general: cada oferta indica sus requisitos exactos.`]] : []),
+    ...(d.turnos.length ? [[`¿Qué turnos tienen estos cargos?`, `Entre las ofertas que indican el turno, los más mencionados son ${listaTexto(d.turnos)}.`]] : []),
+    COMO_POSTULAR,
+  ];
   write(`empleos/${c.slug}.html`, listPage({
+    resumen: resumenHtml(d, { sinCargos: true }), faq,
     urlPath: `/empleos/${c.slug}`, list,
     title: `Trabajo de ${c.name.toLowerCase()} en minería: ${list.length} ofertas | Trabaja en Minería`,
     description: `${list.length} ofertas de trabajo para ${c.plural.toLowerCase()} en la minería de Chile, actualizadas cada 2 horas. Requisitos habituales, consejos y postulación directa sin registro.`,
@@ -533,6 +634,32 @@ for (const [c, list] of cargoPages) {
     trail: [["Inicio", "/"], ["Empleos", "/empleos/"], [c.plural, null]],
     extraLinks: extra,
     extraBlock: perfilHtml(c),
+  }));
+}
+
+// 2b) Páginas por empresa: /trabajar-en/<slug>
+fs.rmSync(path.join(SITE, "trabajar-en"), { recursive: true, force: true });
+for (const [e, list] of empresaPages) {
+  const d = datos(list);
+  const oficial = e.oficial ? `<a href="${esc(e.oficial)}" target="_blank" rel="noopener">${esc(e.oficial.replace(/^https?:\/\/(www\.)?/, ""))}</a>` : "";
+  const aviso = `
+          <p class="perfil-note"><b>Importante:</b> trabajaenmineria.cl no es el sitio oficial de ${esc(e.name)} ni recluta para la empresa. Reunimos ofertas publicadas en portales de empleo que mencionan a ${esc(e.name)} o a sus faenas: pueden ser de la propia empresa o de contratistas que trabajan para ella.${oficial ? ` Su portal oficial de empleo es ${oficial}.` : ""} Antes de postular a un contratista que no conoces, <a href="https://www.mirrow.cl" target="_blank" rel="noopener sponsored" data-mirrow="empresa-${e.slug}">revisa la empresa por su RUT en Mirrow</a>.</p>`;
+  const faq = [
+    [`¿Cómo trabajar en ${e.name}?`, `Postula a las ofertas publicadas por ${e.name} o por las empresas contratistas que trabajan en sus faenas. Hoy reunimos ${n(d.total)} ofertas que mencionan a ${e.name}.${e.oficial ? ` También puedes revisar su portal oficial de empleo (${e.oficial.replace(/^https?:\/\/(www\.)?/, "")}).` : ""}`],
+    [`¿trabajaenmineria.cl es el sitio oficial de ${e.name}?`, `No. Trabaja en Minería es un buscador independiente de ofertas de empleo minero. No recluta para ${e.name}: al postular vas directo a la publicación original.`],
+    ...(d.cargos.length ? [[`¿Qué cargos se buscan en ${e.name} y sus contratistas?`, `Entre las ofertas de hoy, los cargos más frecuentes son ${listaTexto(d.cargos.slice(0, 4))}.`]] : []),
+    ...(d.regiones.length ? [[`¿Dónde están las ofertas de ${e.name}?`, `Las ofertas de hoy se concentran en ${listaTexto(d.regiones.slice(0, 4))}.`]] : []),
+    COMO_POSTULAR,
+  ];
+  const trail = [["Inicio", "/"], ["Empleos", "/empleos/"], [`Trabajar en ${e.name}`, null]];
+  write(`trabajar-en/${e.slug}.html`, listPage({
+    urlPath: empresaUrl(e), list, trail, faq,
+    title: `Trabajar en ${e.name}: ${list.length} ofertas de empleo | Trabaja en Minería`,
+    description: `${list.length} ofertas de trabajo en ${e.name} y sus contratistas, actualizadas cada 2 horas. Cargos, regiones y cómo postular directo y sin registro. Sitio independiente, no oficial.`,
+    h1: `Trabajar en <span class="grad">${esc(e.name)}.</span>`,
+    lead: `${list.length} ofertas que mencionan a ${e.name} o a sus faenas, de la empresa y de sus contratistas. Postula directo en la publicación original, sin registro y sin costo.`,
+    intro: e.intro, afterIntro: aviso,
+    resumen: resumenHtml(d),
   }));
 }
 
@@ -561,7 +688,13 @@ for (const [c, list] of cargoPages) {
       <ul class="hub-grid">${cargoPages.map(([c, l]) => `
         <li><a href="/empleos/${c.slug}"><b>${esc(c.plural)}</b><span>${l.length} ofertas</span></a></li>`).join("")}
       </ul>
-    </section>
+    </section>${empresaPages.length ? `
+    <section>
+      <div class="sec-head"><h2>Por empresa</h2><p>Ofertas que mencionan a las grandes mineras y proveedores, de la empresa o de sus contratistas.</p></div>
+      <ul class="hub-grid">${empresaPages.map(([e, l]) => `
+        <li><a href="${empresaUrl(e)}"><b>Trabajar en ${esc(e.name)}</b><span>${l.length} ofertas</span></a></li>`).join("")}
+      </ul>
+    </section>` : ""}
   </main>`;
   write("empleos/index.html", page({
     urlPath: "/empleos/",
@@ -1025,6 +1158,7 @@ const urls = [
   [`${BASE}/empleos/`, today, "hourly", "0.9"],
   ...regionPages.map(([r]) => [BASE + regionUrl(r), today, "hourly", "0.8"]),
   ...cargoPages.map(([c]) => [`${BASE}/empleos/${c.slug}`, today, "hourly", "0.8"]),
+  ...empresaPages.map(([e]) => [BASE + empresaUrl(e), today, "daily", "0.8"]),
   [`${BASE}/guias.html`, null, "weekly", "0.7"],
   [`${BASE}/cv.html`, null, "monthly", "0.6"],
   [`${BASE}/empresas.html`, null, "monthly", "0.5"],
@@ -1040,4 +1174,4 @@ ${urls.map(([loc, mod, freq, pr]) => `  <url><loc>${esc(loc)}</loc>${mod ? `<las
 </urlset>
 `);
 
-console.log(`Páginas generadas: ${jobs.length} ofertas, ${regionPages.length} regiones, ${cargoPages.length} cargos, 1 índice. Sitemap: ${urls.length} URLs.`);
+console.log(`Páginas generadas: ${jobs.length} ofertas, ${regionPages.length} regiones, ${cargoPages.length} cargos, ${empresaPages.length} empresas, 1 índice. Sitemap: ${urls.length} URLs.`);
