@@ -58,7 +58,7 @@ REGION_HINTS = {
     "Antofagasta": ["antofagasta", "calama", "mejillones", "tocopilla", "taltal", "chuquicamata",
                     "sierra gorda", "san pedro de atacama", "maria elena", "escondida", "spence"],
     "Atacama": ["atacama", "copiapo", "vallenar", "caldera", "diego de almagro", "el salvador",
-                "chañaral", "chanaral", "tierra amarilla", "candelaria"],
+                "chañaral", "chanaral", "tierra amarilla", "candelaria", "salares norte"],
     "Coquimbo": ["coquimbo", "la serena", "ovalle", "illapel", "salamanca", "los vilos", "andacollo", "pelambres"],
     "Valparaíso": ["valparaiso", "vina del mar", "los andes", "san felipe", "quillota", "la calera", "division andina"],
     "Metropolitana": ["santiago", "metropolitana", "providencia", "las condes", "maipu", "colina", "lo barnechea", "pudahuel"],
@@ -85,7 +85,7 @@ def clean(s):
 
 
 def detect_region(text):
-    t = norm(text)
+    t = re.sub(r"\s+", " ", norm(text))  # "Salares  Norte" (doble espacio) -> "salares norte"
     for region, hints in REGION_HINTS.items():
         if any(re.search(r"\b" + re.escape(h) + r"\b", t) for h in hints):
             return region
@@ -121,7 +121,8 @@ def make_job(title, url, company="", location="", description="", salary="", dat
         "title": clean(title),
         "company": clean(company),
         "location": clean(location),
-        "region": detect_region(f"{location} {title} {company}"),
+        # Primero la ubicación: "Sierra Gorda SCM" con oficina en Las Condes es Metropolitana, no Antofagasta
+        "region": detect_region(location) or detect_region(f"{title} {company}"),
         "description": clean(description)[:320],
         "salary": clean(salary),
         "url": url,
@@ -230,22 +231,16 @@ def from_career_sites():
         if not site.get("enabled", True):
             continue
         try:
-            root = ET.fromstring(http(site["sitemap"]))
+            lastmod = aira_offers(site["aira"]) if site.get("aira") else sitemap_offers(site)
         except Exception as e:
             print(f"  ! {site['name']}: {e}", file=sys.stderr)
             continue
-        pattern = site.get("url_contains", "/job/")
-        # Sirve para cualquier esquema de sitemap (sitemaps.org o el antiguo de Google que usa SuccessFactors)
-        # Dirección y fecha (lastmod) de cada oferta; la fecha sirve cuando la página no trae la de publicación
-        lastmod = {}
-        for entry in root:
-            fields = {el.tag.split("}")[-1]: (el.text or "").strip() for el in entry}
-            if pattern in fields.get("loc", ""):
-                lastmod[html.unescape(fields["loc"])] = fields.get("lastmod", "")
         urls = list(lastmod)
-        if site.get("chile_only"):
+        if site.get("chile_only") and site.get("url_prefilter", True):
             # Portales con ofertas de todo el mundo: solo se abren las que en su dirección nombran una faena o ciudad de Chile
-            urls = [u for u in urls if detect_region(urllib.parse.unquote(u)) or "chile" in norm(urllib.parse.unquote(u))]
+            # ("Tierra-Amarilla" en la dirección se lee como "Tierra Amarilla")
+            urls = [u for u in urls if detect_region(urllib.parse.unquote(u).replace("-", " "))
+                    or "chile" in norm(urllib.parse.unquote(u))]
         found = 0
         for url in urls[: site.get("max_jobs", 60)]:
             time.sleep(1)
@@ -259,6 +254,32 @@ def from_career_sites():
                 found += 1
         print(f"  {site['name']}: {found} de {len(urls)} ofertas vigentes")
     return jobs
+
+
+def sitemap_offers(site):
+    """Direcciones de ofertas y su fecha (lastmod) desde el sitemap.xml del portal.
+    Sirve para cualquier esquema de sitemap (sitemaps.org o el antiguo de Google que usa SuccessFactors).
+    La fecha sirve cuando la página de la oferta no trae la de publicación."""
+    root = ET.fromstring(http(site["sitemap"]))
+    pattern = site.get("url_contains", "/job/")
+    lastmod = {}
+    for entry in root:
+        fields = {el.tag.split("}")[-1]: (el.text or "").strip() for el in entry}
+        if pattern in fields.get("loc", ""):
+            lastmod[html.unescape(fields["loc"])] = fields.get("lastmod", "")
+    return lastmod
+
+
+def aira_offers(company):
+    """Portales hechos con AIRA (ej. Sierra Gorda): la página pública de empleos carga un listado JSON
+    con sus ofertas; cada oferta tiene su página pública de postulación con JobPosting en JSON-LD."""
+    page = http(f"https://jobs.airavirtual.com/{company}").decode("utf-8", "replace")
+    m = re.search(r'https://gcs-files\.airavirtual\.com/public/feeds/[^"\'\s<>]+', page)
+    if not m:
+        raise ValueError("no se encontró el listado de ofertas")
+    data = json.loads(http(html.unescape(m.group(0))))
+    return {o["link"]: (o.get("last_access_offer") or "").replace(" ", "T")
+            for o in data.get("offers", []) if o.get("link") and not o.get("confidential")}
 
 
 def career_site_meta(page, name):
@@ -277,7 +298,8 @@ def jsonld_job(page):
     """Devuelve el JobPosting en JSON-LD (formato estándar que los portales publican para Google), si existe."""
     for raw in re.findall(r'<script[^>]*application/ld\+json[^>]*>([\s\S]*?)</script>', page):
         try:
-            data = json.loads(raw)
+            # strict=False: algunos portales (ej. AIRA) dejan saltos de línea dentro de los textos
+            data = json.loads(raw, strict=False)
         except ValueError:
             continue
         items = data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []
@@ -302,8 +324,12 @@ def parse_jsonld_job(d, url, site, lastmod=""):
     addr = loc.get("address", {}) if isinstance(loc, dict) else {}
     addr = addr if isinstance(addr, dict) else {}
     location = ", ".join(x for x in [addr.get("addressLocality", ""), addr.get("addressRegion", "")] if x)
-    if site.get("chile_only") and addr.get("addressCountry") not in ("CL", "Chile") and not detect_region(location):
-        return None
+    country = addr.get("addressCountry") or ""
+    country = country.get("name", "") if isinstance(country, dict) else str(country)
+    if site.get("chile_only"):
+        # Si la oferta declara su país, manda el país ("Santiago del Estero" es Argentina); si no, la ciudad
+        if (country and country not in ("CL", "Chile")) or (not country and not detect_region(location)):
+            return None
     org = d.get("hiringOrganization") or {}
     company = org.get("name", "") if isinstance(org, dict) else str(org)
     # "Empresa Confidencial": muchas ofertas nombran a la empresa en la primera línea de la descripción
@@ -333,15 +359,17 @@ def parse_career_site_job(page, url, site, lastmod=""):
     if until and until < now:
         return None  # postulación cerrada
     posted = career_site_date(career_site_meta(page, "datePosted")) or parse_date(lastmod) or now
-    start = page.find('class="jobdescription">')
     description = ""
-    if start >= 0:
-        chunk = page[start + len('class="jobdescription">'): start + 12000]
-        description = clean(chunk.split("</div>")[0])
+    # La descripción va en class="jobdescription" o, en otros portales SuccessFactors, en itemprop="description"
+    m = re.search(r'class="jobdescription">|itemprop="description"[^>]*>', page)
+    if m:
+        description = clean(page[m.end(): m.end() + 12000].split("</div>")[0])
+    street = career_site_meta(page, "streetAddress")  # ej. "Salares Norte, Americas"
     region = CAREER_SITE_REGIONS.get(career_site_meta(page, "addressRegion").lower().rstrip("."), "")
     if not region:
         # La faena puede venir en el título, en la dirección de la oferta (ej. ".../job/Pica-...") o en la descripción
-        region = detect_region(f"{title} {place} {urllib.parse.unquote(url)} {description[:500]}")
+        region = detect_region(f"{title} {place} {street} {urllib.parse.unquote(url).replace('-', ' ')} {description[:500]}")
+    place = place or street.split(",")[0].strip()
     # Portales con ofertas de varios países (ej. BHP): solo se dejan las de Chile
     if site.get("chile_only") and not region and career_site_meta(page, "addressCountry") != "CL" \
             and "chile" not in norm(f"{place} {description[:600]}"):

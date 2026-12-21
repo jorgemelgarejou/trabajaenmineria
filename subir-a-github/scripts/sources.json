@@ -43,6 +43,52 @@
       "max_jobs": 200,
       "chile_only": true,
       "enabled": true
+    },
+    {
+      "name": "Freeport-McMoRan",
+      "company": "Freeport-McMoRan (El Abra)",
+      "sitemap": "https://jobs.fcx.com/sitemap.xml",
+      "max_jobs": 60,
+      "chile_only": true,
+      "enabled": true,
+      "_nota": "SuccessFactors; ofertas de Chile (El Abra, Calama, Santiago) dentro de su portal de Sudamérica"
+    },
+    {
+      "name": "Lundin Mining",
+      "company": "Lundin Mining (Candelaria)",
+      "sitemap": "https://jobs.lundinmining.com/sitemap.xml",
+      "max_jobs": 60,
+      "chile_only": true,
+      "enabled": true
+    },
+    {
+      "name": "Gold Fields",
+      "company": "Gold Fields (Salares Norte)",
+      "sitemap": "https://careers.goldfields.com/sitemap.xml",
+      "max_jobs": 60,
+      "chile_only": true,
+      "url_prefilter": false,
+      "enabled": true,
+      "_nota": "Las ofertas de Chile no nombran la ciudad en la dirección: se abre cada una y se deja solo si su ubicación es Chile"
+    },
+    {
+      "name": "Finning",
+      "company": "Finning",
+      "sitemap": "https://empleos.finning.com/sitemap.xml",
+      "url_contains": "/jobs/",
+      "max_jobs": 120,
+      "chile_only": true,
+      "url_prefilter": false,
+      "enabled": true,
+      "_nota": "Teamtailor; cada oferta trae JobPosting en JSON-LD con su país (también publica ofertas de Argentina y Bolivia, que se descartan)"
+    },
+    {
+      "name": "Sierra Gorda SCM",
+      "company": "Sierra Gorda SCM",
+      "aira": "sierra_gorda",
+      "max_jobs": 60,
+      "enabled": true,
+      "_nota": "Portal AIRA (jobs.airavirtual.com/sierra_gorda); robots.txt de AIRA permite todo"
     }
   ]
 }
