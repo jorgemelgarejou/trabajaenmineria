@@ -37,6 +37,7 @@ SOURCES = ROOT / "scripts" / "sources.json"
 UA = "trabajaenmineria.cl-bot/1.0 (+https://trabajaenmineria.cl)"
 MAX_AGE_DAYS = 45
 MAX_JOBS = 1500
+KEEP_HOURS = 48  # si un portal falla, sus últimas ofertas se conservan hasta este plazo
 SEARCH_TERMS = ["minería", "minera", "faena minera", "operador camión extracción", "mantenedor mina", "geólogo"]
 
 # Palabras que indican que la oferta es del rubro minero (para filtrar feeds genéricos)
@@ -131,6 +132,37 @@ def make_job(title, url, company="", location="", description="", salary="", dat
     }
 
 
+# ---------- Respaldo cuando un portal falla ----------
+
+FAILED = set()  # portales que no se pudieron leer en esta corrida
+READ_OK = set()  # portales leídos bien en esta corrida
+
+
+def load_previous():
+    """El jobs.json de la corrida anterior (queda guardado en el repositorio)."""
+    try:
+        return json.loads(OUT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def keep_previous(previous, now):
+    """Ofertas anteriores de los portales que fallaron, si su última lectura buena tiene menos de KEEP_HOURS.
+    Devuelve también la fecha de la última lectura buena de cada portal, para guardarla en jobs.json."""
+    last_ok = dict(previous.get("sources_ok") or {})
+    kept = []
+    for name in sorted(FAILED):
+        old = [j for j in previous.get("jobs", []) if j.get("source") == name]
+        if old:
+            last_ok.setdefault(name, previous.get("updated", ""))
+        since = parse_date(last_ok.get(name, ""))
+        if old and since and now - since <= timedelta(hours=KEEP_HOURS):
+            kept += old
+            print(f"  {name}: falló; se conservan {len(old)} ofertas de la última lectura buena ({last_ok[name][:16]})")
+    last_ok.update({name: now.isoformat() for name in READ_OK})
+    return kept, last_ok
+
+
 # ---------- Fuentes ----------
 
 def from_jooble():
@@ -185,6 +217,7 @@ def from_feeds():
             root = ET.fromstring(http(src["url"], timeout=src.get("timeout", 120)))
         except Exception as e:
             print(f"  ! feed {src['name']}: {e}", file=sys.stderr)
+            FAILED.add(src["name"])
             continue
         ns = {"a": "http://www.w3.org/2005/Atom"}
         items = root.findall(".//item") or root.findall(".//a:entry", ns)
@@ -207,6 +240,8 @@ def from_feeds():
             if src.get("mining_only") or MINING_RE.search(norm(f"{title} {full_desc}")):
                 jobs.append(job)
                 kept += 1
+        # Un feed que llega vacío es una falla del portal, no que se hayan cerrado todas las ofertas
+        (READ_OK if items else FAILED).add(src["name"])
         print(f"  {src['name']}: {kept} de {len(items)} son de minería")
     return jobs
 
@@ -234,6 +269,7 @@ def from_career_sites():
             lastmod = aira_offers(site["aira"]) if site.get("aira") else sitemap_offers(site)
         except Exception as e:
             print(f"  ! {site['name']}: {e}", file=sys.stderr)
+            FAILED.add(site["name"])
             continue
         urls = list(lastmod)
         if site.get("chile_only") and site.get("url_prefilter", True):
@@ -241,17 +277,21 @@ def from_career_sites():
             # ("Tierra-Amarilla" en la dirección se lee como "Tierra Amarilla")
             urls = [u for u in urls if detect_region(urllib.parse.unquote(u).replace("-", " "))
                     or "chile" in norm(urllib.parse.unquote(u))]
-        found = 0
-        for url in urls[: site.get("max_jobs", 60)]:
+        found = errors = 0
+        urls_read = urls[: site.get("max_jobs", 60)]
+        for url in urls_read:
             time.sleep(1)
             try:
                 job = parse_career_site_job(http(url).decode("utf-8", "replace"), url, site, lastmod.get(url, ""))
             except Exception as e:
                 print(f"  ! {url}: {e}", file=sys.stderr)
+                errors += 1
                 continue
             if job:
                 jobs.append(job)
                 found += 1
+        # Si más de la mitad de las páginas dio error, el portal está bloqueando o caído
+        (FAILED if errors * 2 > len(urls_read) else READ_OK).add(site["name"])
         print(f"  {site['name']}: {found} de {len(urls)} ofertas vigentes")
     return jobs
 
@@ -397,6 +437,7 @@ def from_manual():
 
 
 def main():
+    previous = load_previous()
     collected = []
     for name, fn in [("manual", from_manual), ("jooble", from_jooble),
                      ("careerjet", from_careerjet), ("feeds", from_feeds),
@@ -407,6 +448,10 @@ def main():
             collected += got
         except Exception as e:
             print(f"  ! {name} falló: {e}", file=sys.stderr)
+
+    # Van al final: si una oferta también se leyó hoy, queda la versión de hoy
+    kept, sources_ok = keep_previous(previous, datetime.now(timezone.utc))
+    collected += kept
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)
     seen, jobs = set(), []
@@ -433,7 +478,7 @@ def main():
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({"updated": datetime.now(timezone.utc).isoformat(), "count": len(jobs),
-                               "jobs": jobs}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                               "sources_ok": sources_ok, "jobs": jobs}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Total: {len(jobs)} ofertas -> {OUT.relative_to(ROOT)}")
     write_feed(jobs)
 
