@@ -616,19 +616,22 @@ for (const [c, list] of cargoPages) {
   const extra = regionsHere.length ? `<p class="links-inline">${regionsHere.map(([r, n]) => `<a href="${regionUrl(r)}">${esc(r)} (${n})</a>`).join("")}</p>` : "";
   const d = datos(list);
   const pide = PERFILES[c.slug] ? PERFILES[c.slug].pide.join(" ") : "";
+  // "Sin experiencia" no es un cargo: "Trabajo de sin experiencia" o "trabajar como sin experiencia" no se entienden
+  const sinExp = c.slug === "sin-experiencia";
+  const nombre = c.name.toLowerCase();
   const faq = [
-    [`¿Cuántas ofertas de ${c.name.toLowerCase()} en minería hay hoy?`, `Hoy hay ${n(d.total)} ofertas para ${c.plural.toLowerCase()} en la minería de Chile, ${n(d.semana)} de ellas de los últimos 7 días. La lista se actualiza cada 2 horas.`],
-    ...(d.regiones.length ? [[`¿En qué regiones hay más trabajo de ${c.name.toLowerCase()} en minería?`, `Las regiones con más ofertas son ${listaTexto(d.regiones.slice(0, 4))}.`]] : []),
-    ...(pide ? [[`¿Qué piden para trabajar como ${c.name.toLowerCase()} en minería?`, `${pide} Es una referencia general: cada oferta indica sus requisitos exactos.`]] : []),
+    [sinExp ? "¿Cuántas ofertas de minería sin experiencia hay hoy?" : `¿Cuántas ofertas de ${nombre} en minería hay hoy?`, `Hoy hay ${n(d.total)} ofertas para ${c.plural.toLowerCase()} en la minería de Chile, ${n(d.semana)} de ellas de los últimos 7 días. La lista se actualiza cada 2 horas.`],
+    ...(d.regiones.length ? [[sinExp ? "¿En qué regiones hay más trabajo en minería sin experiencia?" : `¿En qué regiones hay más trabajo de ${nombre} en minería?`, `Las regiones con más ofertas son ${listaTexto(d.regiones.slice(0, 4))}.`]] : []),
+    ...(pide ? [[sinExp ? "¿Qué piden para trabajar en minería sin experiencia?" : `¿Qué piden para trabajar como ${nombre} en minería?`, `${pide} Es una referencia general: cada oferta indica sus requisitos exactos.`]] : []),
     ...(d.turnos.length ? [[`¿Qué turnos tienen estos cargos?`, `Entre las ofertas que indican el turno, los más mencionados son ${listaTexto(d.turnos)}.`]] : []),
     COMO_POSTULAR,
   ];
   write(`empleos/${c.slug}.html`, listPage({
     resumen: resumenHtml(d, { sinCargos: true }), faq,
     urlPath: `/empleos/${c.slug}`, list,
-    title: `Trabajo de ${c.name.toLowerCase()} en minería: ${list.length} ofertas | Trabaja en Minería`,
+    title: `${sinExp ? "Trabajo en minería sin experiencia" : `Trabajo de ${nombre} en minería`}: ${list.length} ofertas | Trabaja en Minería`,
     description: `${list.length} ofertas de trabajo para ${c.plural.toLowerCase()} en la minería de Chile, actualizadas cada 2 horas. Requisitos habituales, consejos y postulación directa sin registro.`,
-    h1: `Empleos de ${esc(c.name.toLowerCase())} <span class="grad">en minería.</span>`,
+    h1: sinExp ? `Trabajo en minería <span class="grad">sin experiencia.</span>` : `Empleos de ${esc(nombre)} <span class="grad">en minería.</span>`,
     lead: `${list.length} ofertas para ${c.plural.toLowerCase()} en faenas y contratistas de todo Chile. Postula directo, sin registro y sin costo.`,
     intro: c.intro,
     trail: [["Inicio", "/"], ["Empleos", "/empleos/"], [c.plural, null]],
@@ -826,7 +829,7 @@ const FICHAS = {
       <aside class="side no-print">
         <div class="card card-cta">
           <h3>Arma tu CV para este cargo</h3>
-          <p>Gratis, sin registro y con sugerencias de palabras clave para ${esc(c.name.toLowerCase())}.</p>
+          <p>Gratis, sin registro y con sugerencias de palabras clave para ${c.slug === "sin-experiencia" ? "cargos sin experiencia" : esc(c.name.toLowerCase())}.</p>
           <a class="btn" href="/cv.html">Crear mi CV</a>
         </div>
         <div class="card cursos-side" data-cursos="ficha-${c.slug}" data-cargo="${c.slug}" data-max="3" hidden>
